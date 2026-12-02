@@ -11,6 +11,11 @@ from pyte.screens import Char, HistoryScreen
 # and treat in_alt_screen as a flag only (full snapshot repaint, no dual resize).
 _ALT_MODES = {47, 1047, 1049}
 _DECCKM = 1
+_MOUSE_1000 = 1000
+_MOUSE_1002 = 1002
+_MOUSE_1003 = 1003
+_MOUSE_SGR = 1006
+_BRACKETED_PASTE = 2004
 
 
 @dataclass(frozen=True)
@@ -24,6 +29,9 @@ class CellSnapshot:
     cursor_hidden: bool
     in_alt_screen: bool
     application_cursor: bool
+    mouse_mode: int
+    mouse_sgr: bool
+    bracketed_paste: bool
     title: str
 
 
@@ -32,6 +40,19 @@ class _GhostScreen(HistoryScreen):
         super().__init__(columns, lines, history=history)
         self.in_alt_screen = False
         self.application_cursor = False
+        self.mouse_modes: set[int] = set()
+        self.mouse_sgr = False
+        self.bracketed_paste = False
+
+    @property
+    def mouse_mode(self) -> int:
+        if _MOUSE_1003 in self.mouse_modes:
+            return _MOUSE_1003
+        if _MOUSE_1002 in self.mouse_modes:
+            return _MOUSE_1002
+        if _MOUSE_1000 in self.mouse_modes:
+            return _MOUSE_1000
+        return 0
 
     def set_mode(self, *modes: int, **kwargs: Any) -> None:
         super().set_mode(*modes, **kwargs)
@@ -41,6 +62,13 @@ class _GhostScreen(HistoryScreen):
                 self.dirty.update(range(self.lines))
             if _DECCKM in modes:
                 self.application_cursor = True
+            for mode in modes:
+                if mode in (_MOUSE_1000, _MOUSE_1002, _MOUSE_1003):
+                    self.mouse_modes.add(mode)
+            if _MOUSE_SGR in modes:
+                self.mouse_sgr = True
+            if _BRACKETED_PASTE in modes:
+                self.bracketed_paste = True
 
     def reset_mode(self, *modes: int, **kwargs: Any) -> None:
         super().reset_mode(*modes, **kwargs)
@@ -50,11 +78,20 @@ class _GhostScreen(HistoryScreen):
                 self.dirty.update(range(self.lines))
             if _DECCKM in modes:
                 self.application_cursor = False
+            for mode in modes:
+                self.mouse_modes.discard(mode)
+            if _MOUSE_SGR in modes:
+                self.mouse_sgr = False
+            if _BRACKETED_PASTE in modes:
+                self.bracketed_paste = False
 
     def reset(self) -> None:
         super().reset()
         self.in_alt_screen = False
         self.application_cursor = False
+        self.mouse_modes = set()
+        self.mouse_sgr = False
+        self.bracketed_paste = False
 
 
 DEFAULT_HISTORY = 4000
@@ -217,5 +254,8 @@ class PtyBridge:
             cursor_hidden=bool(screen.cursor.hidden),
             in_alt_screen=screen.in_alt_screen,
             application_cursor=screen.application_cursor,
+            mouse_mode=screen.mouse_mode,
+            mouse_sgr=screen.mouse_sgr,
+            bracketed_paste=screen.bracketed_paste,
             title=screen.title or "",
         )

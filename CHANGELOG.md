@@ -2,6 +2,13 @@
 
 All notable changes to Ghostport are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] — 2026-10-24
+
+### Fixed
+
+- Mouse clicks, drags, and wheel in full-screen apps such as **htop** now reach the PTY (xterm SGR/X10 mouse tracking). Shift+click still selects text.
+- Multi-line paste submits every command. A second line no longer sits on the prompt without Enter. Combined one-liners (`cmd1 && cmd2`) are unchanged.
+
 ## [3.1.0] — 2026-10-14
 
 ### Fixed

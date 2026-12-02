@@ -16,6 +16,15 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from ghostport.ssh.pty_bridge import CellSnapshot, PtyBridge
+from ghostport.ssh.terminal_input import (
+    encode_mouse_report,
+    mouse_button_code,
+    mouse_sends_drag,
+    mouse_sends_move,
+    mouse_sends_press,
+    normalize_paste_text,
+    wrap_bracketed_paste,
+)
 from ghostport.ui.theme import DARK_TOKENS
 
 TERM_BG = QColor("#121212")
@@ -186,6 +195,13 @@ class TerminalWidget(QWidget):
         self._edge_timer.setInterval(40)
         self._edge_timer.timeout.connect(self._edge_scroll)
         self._dragging = False
+        self._held_button: str | None = None
+        self._last_mouse_cell: tuple[int, int] | None = None
+        self._paste_queue: list[bytes] = []
+        self._paste_tick = QTimer(self)
+        self._paste_tick.setSingleShot(True)
+        self._paste_tick.setInterval(30)
+        self._paste_tick.timeout.connect(self._flush_paste_queue)
 
     def set_bridge(self, bridge: PtyBridge) -> None:
         self._bridge = bridge
@@ -220,6 +236,7 @@ class TerminalWidget(QWidget):
             self.scroll_offset = min(self.scroll_offset, self._bridge.history_len())
         if self.scroll_offset == 0:
             self._blit_snapshot(snap)
+        self.setMouseTracking(snap.mouse_mode == 1003)
         self.update()
 
     def reset_view(self) -> None:
@@ -551,10 +568,23 @@ class TerminalWidget(QWidget):
         return super().inputMethodQuery(query)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta().y()
+        if self._interactive and self._snapshot and mouse_sends_press(self._snapshot.mouse_mode):
+            name = "wheel_up" if delta > 0 else "wheel_down"
+            col, row = self._viewport_cell(event.position())
+            self._emit_mouse(name, col, row, press=True)
+            event.accept()
+            return
         if self._snapshot and self._snapshot.in_alt_screen:
+            if self._interactive and delta != 0:
+                app = self._snapshot.application_cursor
+                seq = (b"\x1bOA" if app else b"\x1b[A") if delta > 0 else (b"\x1bOB" if app else b"\x1b[B")
+                steps = max(1, min(6, abs(delta) // 40))
+                self.stdin_bytes.emit(seq * steps)
+                event.accept()
+                return
             event.ignore()
             return
-        delta = event.angleDelta().y()
         steps = 3 if delta > 0 else -3
         self._scroll(steps)
         if self._dragging:
@@ -570,6 +600,9 @@ class TerminalWidget(QWidget):
         self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._try_mouse_report(event, press=True):
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.RightButton:
             self.paste_clipboard()
             event.accept()
@@ -582,6 +615,9 @@ class TerminalWidget(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._try_mouse_motion(event):
+            event.accept()
+            return
         if self._dragging and self._sel_anchor is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self._sel_end = self._pos_to_cell(event.position())
             y = event.position().y()
@@ -594,6 +630,9 @@ class TerminalWidget(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._try_mouse_report(event, press=False):
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = False
             self._edge_timer.stop()
@@ -601,6 +640,71 @@ class TerminalWidget(QWidget):
                 if self._sel_anchor is not None and self._sel_end is not None and self._sel_anchor != self._sel_end:
                     self.copy_selection()
         super().mouseReleaseEvent(event)
+
+    def _viewport_cell(self, pos) -> tuple[int, int]:
+        cols, rows = self.grid_size()
+        x = min(max(0, int(pos.x()) // self._cell_w), max(0, cols - 1))
+        y = min(max(0, int(pos.y()) // self._cell_h), max(0, rows - 1))
+        return x + 1, y + 1
+
+    def _qt_mouse_name(self, button: Qt.MouseButton) -> str | None:
+        if button == Qt.MouseButton.LeftButton:
+            return "left"
+        if button == Qt.MouseButton.MiddleButton:
+            return "middle"
+        if button == Qt.MouseButton.RightButton:
+            return "right"
+        return None
+
+    def _emit_mouse(self, name: str, col: int, row: int, *, press: bool, motion: bool = False) -> None:
+        if self._snapshot is None:
+            return
+        mods = QApplication.keyboardModifiers()
+        code = mouse_button_code(
+            name,
+            motion=motion,
+            ctrl=bool(mods & Qt.KeyboardModifier.ControlModifier),
+            shift=bool(mods & Qt.KeyboardModifier.ShiftModifier),
+            alt=bool(mods & Qt.KeyboardModifier.AltModifier),
+        )
+        payload = encode_mouse_report(
+            code, col, row, press=press, sgr=self._snapshot.mouse_sgr
+        )
+        self.scroll_offset = 0
+        self.stdin_bytes.emit(payload)
+        self._last_mouse_cell = (col, row)
+
+    def _try_mouse_report(self, event: QMouseEvent, *, press: bool) -> bool:
+        if not self._interactive or self._snapshot is None:
+            return False
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            return False
+        if not mouse_sends_press(self._snapshot.mouse_mode):
+            return False
+        name = self._qt_mouse_name(event.button())
+        if name is None:
+            return False
+        col, row = self._viewport_cell(event.position())
+        self._emit_mouse(name, col, row, press=press)
+        self._held_button = name if press else None
+        return True
+
+    def _try_mouse_motion(self, event: QMouseEvent) -> bool:
+        if not self._interactive or self._snapshot is None:
+            return False
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            return False
+        mode = self._snapshot.mouse_mode
+        dragging = mouse_sends_drag(mode) and self._held_button is not None
+        moving = mouse_sends_move(mode)
+        if not dragging and not moving:
+            return False
+        col, row = self._viewport_cell(event.position())
+        if self._last_mouse_cell == (col, row):
+            return True
+        name = self._held_button or "left"
+        self._emit_mouse(name, col, row, press=True, motion=True)
+        return True
 
     def _edge_scroll(self) -> None:
         if not self._dragging or self._bridge is None:
@@ -660,7 +764,6 @@ class TerminalWidget(QWidget):
         text = QApplication.clipboard().text()
         if not text:
             return
-        text = text.replace("\r\n", "\n").replace("\n", "\r")
         if len(text) >= self._paste_threshold:
             box = QMessageBox.question(
                 self,
@@ -671,11 +774,28 @@ class TerminalWidget(QWidget):
             )
             if box != QMessageBox.StandardButton.Yes:
                 return
-        payload = text.encode("utf-8", errors="replace")
+        normalized = normalize_paste_text(text)
+        if not normalized:
+            return
+        payload = normalized.encode("utf-8", errors="replace")
         self.scroll_offset = 0
-        chunk = 4096
-        for i in range(0, len(payload), chunk):
-            self.stdin_bytes.emit(payload[i : i + chunk])
+        snap = self._snapshot
+        if snap is not None and snap.bracketed_paste:
+            self.stdin_bytes.emit(wrap_bracketed_paste(payload))
+            return
+        lines = [part for part in normalized.split("\r") if part != ""]
+        if len(lines) <= 1:
+            self.stdin_bytes.emit(payload)
+            return
+        self._paste_queue = [(line + "\r").encode("utf-8", errors="replace") for line in lines]
+        self._flush_paste_queue()
+
+    def _flush_paste_queue(self) -> None:
+        if not self._paste_queue:
+            return
+        self.stdin_bytes.emit(self._paste_queue.pop(0))
+        if self._paste_queue:
+            self._paste_tick.start()
 
     def select_all(self) -> None:
         cols, rows = self.grid_size()

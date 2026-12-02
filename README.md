@@ -13,7 +13,7 @@
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3d9b94">
   <img alt="Windows" src="https://img.shields.io/badge/windows-portable-1e1e1e">
   <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-6b6b6b">
-  <img alt="Version" src="https://img.shields.io/badge/version-3.1.0-3d9b94">
+  <img alt="Version" src="https://img.shields.io/badge/version-3.2.0-3d9b94">
 </p>
 
 Ghostport is a user-space replacement for Xshell + Xftp: saved server profiles, a dark tabbed terminal, and a linked two-pane SFTP window that reuses the same credentials.
