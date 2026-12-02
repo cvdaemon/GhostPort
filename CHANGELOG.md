@@ -2,6 +2,12 @@
 
 All notable changes to Ghostport are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] — 2026-12-02
+
+### Fixed
+
+- Saved servers disappeared after a PyInstaller rebuild because they lived next to the exe in `dist/`. Profiles and passwords now live in `%APPDATA%\Ghostport`, encrypted with Windows DPAPI for this Windows user. A leftover `config` folder next to an old build is copied there once.
+
 ## [3.2.0] — 2026-10-24
 
 ### Fixed

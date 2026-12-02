@@ -5,9 +5,10 @@ import logging
 from pathlib import Path
 
 from ghostport.config.paths import AppPaths
-from ghostport.config.settings import atomic_write_json, quarantine_corrupt
+from ghostport.config.settings import atomic_write_bytes, quarantine_corrupt
 from ghostport.errors import ProfileNotFound
 from ghostport.profiles.models import ServerProfile
+from ghostport.security import dpapi
 
 log = logging.getLogger("ghostport.profiles")
 
@@ -23,28 +24,42 @@ class ProfileManager:
     def load(self) -> None:
         self.load_warning = None
         self._profiles = {}
-        path = self._paths.profiles_file
+        encrypted = self._paths.profiles_file
+        plaintext = encrypted.with_name("profiles.json")
+        path = encrypted if encrypted.is_file() else plaintext
         if not path.is_file():
             return
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = self._read_payload(path)
             if not isinstance(raw, dict):
-                raise ValueError("profiles.json root is not an object")
+                raise ValueError("profiles root is not an object")
             items = raw.get("profiles") or []
             if not isinstance(items, list):
-                raise ValueError("profiles.json 'profiles' is not a list")
+                raise ValueError("profiles list is missing")
             for item in items:
                 if not isinstance(item, dict):
                     continue
                 profile = ServerProfile.from_dict(item)
                 self._profiles[profile.id] = profile
-        except (OSError, ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
+            if path == plaintext and self._profiles:
+                self._save()
+        except (OSError, ValueError, TypeError, json.JSONDecodeError, KeyError, dpapi.CryptProtectError) as exc:
             dest = quarantine_corrupt(path)
             self.load_warning = (
-                f"profiles.json was corrupt and was moved to {dest.name if dest else 'backup'}."
+                f"Saved servers file was corrupt and was moved to {dest.name if dest else 'backup'}."
             )
             log.exception("Failed to load profiles from %s: %s", path, exc)
             self._profiles = {}
+
+    def _read_payload(self, path: Path) -> dict:
+        blob = path.read_bytes()
+        if path.suffix == ".dpapi":
+            blob = dpapi.unprotect(blob)
+        text = blob.decode("utf-8")
+        raw = json.loads(text)
+        if not isinstance(raw, dict):
+            raise ValueError("profiles root is not an object")
+        return raw
 
     def all(self) -> list[ServerProfile]:
         return sorted(
@@ -117,4 +132,5 @@ class ProfileManager:
             "version": 1,
             "profiles": [p.to_dict() for p in self.all()],
         }
-        atomic_write_json(self._paths.profiles_file, payload)
+        plain = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+        atomic_write_bytes(self._paths.profiles_file, dpapi.protect(plain))

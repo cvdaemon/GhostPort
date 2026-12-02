@@ -1,6 +1,6 @@
 [project]
 name = "ghostport"
-version = "3.2.0"
+version = "3.3.0"
 description = "Portable Windows SSH + SFTP client. No administrator account required."
 readme = "README.md"
 license = { file = "LICENSE" }

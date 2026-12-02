@@ -42,7 +42,7 @@ def copy_payload(dest: Path, *, progress=None) -> Path:
     if not readme.is_file():
         readme.write_text(
             "Ghostport — no administrator install.\n"
-            "Your servers and settings live in the config folder next to this app.\n"
+            "Saved servers live in %APPDATA%\\Ghostport (encrypted with Windows DPAPI).\n"
             "Double-click Ghostport.exe (or Ghostport.cmd) to start.\n",
             encoding="utf-8",
         )

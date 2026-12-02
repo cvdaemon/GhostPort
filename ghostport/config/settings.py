@@ -16,18 +16,22 @@ def _utc_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    data = json.dumps(payload, indent=2) + "\n"
-    tmp.write_text(data, encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
     if path.is_file():
-        bak = path.with_suffix(path.suffix + ".bak")
+        bak = path.with_name(path.name + ".bak")
         try:
             bak.write_bytes(path.read_bytes())
         except OSError:
             log.warning("Could not write backup for %s", path)
     os_replace(tmp, path)
+
+
+def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    data = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    atomic_write_bytes(path, data)
 
 
 def os_replace(src: Path, dst: Path) -> None:

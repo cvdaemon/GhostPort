@@ -15,9 +15,16 @@ from ghostport.security.credentials import CredentialStore, MemoryBackend
 
 
 @pytest.fixture
-def portable_root(tmp_path: Path) -> Path:
-    (tmp_path / "portable.flag").write_text("", encoding="utf-8")
-    return tmp_path
+def portable_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    appdata = tmp_path / "Roaming"
+    appdata.mkdir()
+    temp = tmp_path / "Temp"
+    temp.mkdir()
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("TEMP", str(temp))
+    install = tmp_path / "install"
+    install.mkdir()
+    return install
 
 
 @pytest.fixture

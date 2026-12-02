@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ghostport.config.paths import AppPaths
-from ghostport.security.credentials import CredentialStore, KeyringBackend, MemoryBackend
+from ghostport.security.credentials import CredentialStore, MemoryBackend
 
 
 def test_memory_round_trip(memory_store: CredentialStore) -> None:
@@ -51,23 +51,15 @@ def test_invalid_ref_rejected(memory_store: CredentialStore) -> None:
         memory_store.get_secret("not-a-ref")
 
 
-def test_factory_portable_uses_dpapi_backend(tmp_path: Path) -> None:
-    (tmp_path / "portable.flag").write_text("", encoding="utf-8")
-    paths = AppPaths.resolve(tmp_path)
-    paths.ensure_dirs()
-    store = CredentialStore.for_paths(paths)
-    assert type(store._backend).__name__ == "DpapiFileBackend"
-
-
-def test_factory_appdata_uses_keyring_backend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_factory_uses_dpapi_backend_in_appdata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     appdata = tmp_path / "AppData"
     appdata.mkdir()
     monkeypatch.setenv("APPDATA", str(appdata))
-    install = tmp_path / "install"
-    install.mkdir()
-    paths = AppPaths.resolve(install)
+    monkeypatch.setenv("TEMP", str(tmp_path / "Temp"))
+    paths = AppPaths.resolve(tmp_path / "install")
+    paths.ensure_dirs()
     store = CredentialStore.for_paths(paths)
-    assert isinstance(store._backend, KeyringBackend)
+    assert type(store._backend).__name__ == "DpapiFileBackend"
 
 
 def test_new_ref_prefix() -> None:

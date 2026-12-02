@@ -63,23 +63,27 @@ def test_reorder_and_search(profiles: ProfileManager) -> None:
 
 
 def test_atomic_write_creates_bak(profiles: ProfileManager, portable_paths: AppPaths) -> None:
+    from ghostport.security import dpapi
+
     profiles.upsert(_profile())
     profiles.upsert(_profile(id="id-2", name="NVR", host="10.0.0.9"))
     assert portable_paths.profiles_file.is_file()
-    bak = portable_paths.profiles_file.with_suffix(".json.bak")
+    bak = portable_paths.profiles_file.with_name(portable_paths.profiles_file.name + ".bak")
     assert bak.is_file()
-    data = json.loads(portable_paths.profiles_file.read_text(encoding="utf-8"))
+    raw = portable_paths.profiles_file.read_bytes()
+    assert b"simtra" not in raw or raw[:4] != b"{\n  "
+    data = json.loads(dpapi.unprotect(raw).decode("utf-8"))
     assert data["version"] == 1
     assert len(data["profiles"]) == 2
 
 
 def test_corrupt_file_recovery(portable_paths: AppPaths) -> None:
-    portable_paths.profiles_file.write_text("{not-json", encoding="utf-8")
+    portable_paths.profiles_file.write_bytes(b"not-a-dpapi-blob")
     manager = ProfileManager(portable_paths)
     manager.load()
     assert manager.all() == []
     assert manager.load_warning is not None
-    leftovers = list(portable_paths.config_dir.glob("profiles.json.corrupt-*"))
+    leftovers = list(portable_paths.config_dir.glob("profiles.dpapi.corrupt-*"))
     assert leftovers
 
 

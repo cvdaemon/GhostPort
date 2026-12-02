@@ -111,9 +111,7 @@ class CredentialStore:
 
     @staticmethod
     def for_paths(paths: AppPaths) -> CredentialStore:
-        if paths.is_portable:
-            return CredentialStore(DpapiFileBackend(paths.secrets_dir))
-        return CredentialStore(KeyringBackend())
+        return CredentialStore(DpapiFileBackend(paths.secrets_dir))
 
     def put_secret(self, secret: str, *, secret_ref: str | None = None) -> str:
         """Overwrite `secret_ref` if given; else mint `gp-<uuid4>` and write."""

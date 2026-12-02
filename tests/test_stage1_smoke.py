@@ -62,7 +62,11 @@ def test_home_vault_round_trip(qapp, portable_paths: AppPaths) -> None:
     profile = home.save_server(result, existing=None)
     assert profile.secret_ref
     assert qapp.credentials.get_secret(profile.secret_ref) == "not-logged"
-    text = portable_paths.profiles_file.read_text(encoding="utf-8")
+    from ghostport.security import dpapi
+
+    raw = portable_paths.profiles_file.read_bytes()
+    assert b"not-logged" not in raw
+    text = dpapi.unprotect(raw).decode("utf-8")
     assert "not-logged" not in text
     assert profile.secret_ref in text
 
